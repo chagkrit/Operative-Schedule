@@ -1898,8 +1898,10 @@ export default function SchedulerApp({ authorizedEmail, isAdmin, canWrite }: { a
                 <input ref={editInputRef} value={editDialog.value} onChange={(event) => setEditDialog((current) => current ? { ...current, value: event.target.value, error: "" } : null)} inputMode="numeric" autoComplete="off" placeholder={`1–${DAILY_MINUTES_LIMIT}`} aria-describedby="edit-duration-error" />
               </label>
               {editDialog.error && <p id="edit-duration-error" role="alert">{editDialog.error}</p>}
-              <button type="submit" aria-busy={editSaving} disabled={editSaving}>{editSaving ? "กำลังอัปเดต Calendar…" : "บันทึก"}</button>
-              <button type="button" onClick={closeEditDialog} disabled={editSaving}>ยกเลิก</button>
+              <div className="delete-confirm-actions edit-duration-actions">
+                <button type="button" onClick={closeEditDialog} disabled={editSaving}>ยกเลิก</button>
+                <button type="submit" aria-busy={editSaving} disabled={editSaving}>{editSaving ? "กำลังอัปเดต Calendar…" : "บันทึก"}</button>
+              </div>
             </form>
           </section>
         </div>
