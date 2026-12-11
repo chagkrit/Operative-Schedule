@@ -1,5 +1,6 @@
 import { deleteBookingEvent, getCalendarBooking, restoreCalendarBooking, updateBookingDuration } from "../../../lib/calendar";
 import { requestWriterEmail } from "../../../lib/session";
+import { buildDeletionEntry, deletionLog } from "../../../lib/deletion-log";
 import { getSchedule, roomDayDurations } from "../../../lib/queue";
 import { durationInputError, minutesRefusal, minutesRefusalMessage, parseDurationMinutes } from "../../../lib/minutes";
 import { dateOnly } from "../../../lib/schedule";
@@ -16,7 +17,7 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    await requestWriterEmail(request);
+    const writerEmail = await requestWriterEmail(request);
     const { id } = await params;
     let payload: { hn?: unknown };
     try {
@@ -40,7 +41,11 @@ export async function DELETE(
     }
 
     await deleteBookingEvent(request, id);
-    return Response.json({ message: "ลบเคสออกจาก Google Calendar แล้ว" });
+    // Best-effort alerts log (last 4 HN characters only): a failed write must not fail the delete,
+    // and `deleted` is returned even then so the client can mark its own deletion as seen.
+    const entry = buildDeletionEntry(booking, writerEmail, crypto.randomUUID(), new Date().toISOString());
+    await deletionLog.record(entry).catch(() => false);
+    return Response.json({ message: "ลบเคสออกจาก Google Calendar แล้ว", deleted: { id: entry.id, deletedAt: entry.deletedAt } });
   } catch (error) {
     return Response.json(
       { error: error instanceof Error ? error.message : "ลบเคสไม่สำเร็จ" },

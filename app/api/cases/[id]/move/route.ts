@@ -99,6 +99,7 @@ export async function PATCH(
         fromDate: move.before.scheduleDate,
         toDate: move.after.scheduleDate,
         movedAt: move.after.lastMoveAt,
+        movedBy: move.after.lastMoveBy,
       },
     });
   } catch (error) {

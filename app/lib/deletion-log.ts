@@ -8,6 +8,7 @@ import {
   serializeDeletionLog,
   type DeletionEntry,
 } from "./activity";
+import { patientDisplayName } from "./privacy";
 import { BlobPreconditionFailedError } from "@vercel/blob";
 import { blobJsonStorage, describeStoreError } from "./user-store";
 
@@ -22,6 +23,25 @@ export type DeletionStorage = {
 
 export function toHn4(hn: string): string {
   return hn.trim().slice(-4);
+}
+
+// The log entry for a just-deleted booking. Takes the booking's full HN but stores only its
+// last 4 characters (toHn4); the caller supplies the entry id and the deletion time.
+export function buildDeletionEntry(
+  booking: { firstName: string; lastName: string; hn: string; operation: string; scheduleDate: string },
+  deletedBy: string,
+  id: string,
+  deletedAt: string,
+): DeletionEntry {
+  return {
+    id,
+    patientName: patientDisplayName(booking.firstName, booking.lastName),
+    hn4: toHn4(booking.hn),
+    operation: booking.operation,
+    fromDate: booking.scheduleDate,
+    deletedBy,
+    deletedAt,
+  };
 }
 
 // A stale etag on put() throws the SDK's BlobPreconditionFailedError (same check as admin-http.ts).
