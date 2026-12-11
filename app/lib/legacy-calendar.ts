@@ -101,6 +101,7 @@ export function parseLegacyCalendarEvent(event: LegacyCalendarEvent, slotNo = 0)
     lastMoveFrom: "",
     lastMoveTo: "",
     lastMoveAt: "",
+    lastMoveBy: "",
     moveCount: 0,
     importedFromCalendar: true,
   };

@@ -5,6 +5,8 @@ import { destinationError, getSchedule, nextAvailableSlot, roomDayDurations, sta
 import { durationInputError, minutesRefusal, minutesRefusalMessage, parseDurationMinutes } from "../../lib/minutes";
 import { staffUnavailableMessage } from "../../lib/staff-unavailability";
 import { patientDisplayName } from "../../lib/privacy";
+import { deletionLog } from "../../lib/deletion-log";
+import { mergeActivity, withLegacyFields, type DeletionEntry, type MoveActivity } from "../../lib/activity";
 import { addDays, dateOnly, diagnosisIsCancer, endOfRollingHorizon, isNormalDay, isStaffOption, orderedStaffMembers } from "../../lib/schedule";
 
 function statusFor(error: unknown) {
@@ -20,10 +22,24 @@ export async function GET(request: Request) {
   try {
     const today = dateOnly();
     const horizonEnd = endOfRollingHorizon(today);
-    const [{ days, bookings, closures, staffUnavailability }, recentMoves] = await Promise.all([
+    // The deleted-case log is best-effort: it must never fail the page (list() already returns [] on error).
+    const [{ days, bookings, closures, staffUnavailability }, recentMoveBookings, deletions] = await Promise.all([
       getSchedule(request, today, horizonEnd),
       listRecentMoves(request, addDays(today, -730), horizonEnd),
+      deletionLog.list().catch((): DeletionEntry[] => []),
     ]);
+    const moves: MoveActivity[] = recentMoveBookings.map((booking) => ({
+      kind: "move",
+      id: booking.id,
+      hn: booking.hn,
+      patientName: patientDisplayName(booking.firstName, booking.lastName),
+      operation: booking.operation,
+      fromDate: booking.lastMoveFrom,
+      toDate: booking.lastMoveTo,
+      movedAt: booking.lastMoveAt,
+      movedBy: booking.lastMoveBy,
+      moveCount: booking.moveCount,
+    }));
     // The account of the calendar the app reads now (after a master switch it is no longer AUTHORIZED_EMAIL).
     const calendarOwnerEmail = (await currentCalendarOwnerEmail().catch(() => null)) ?? AUTHORIZED_EMAIL;
     return Response.json({
@@ -51,16 +67,8 @@ export async function GET(request: Request) {
           calendarSyncStatus: "synced" as const,
           bookedByEmail: booking.bookedByEmail,
         })),
-      recentMoves: recentMoves.map((booking) => ({
-        id: booking.id,
-        hn: booking.hn,
-        patientName: patientDisplayName(booking.firstName, booking.lastName),
-        operation: booking.operation,
-        fromDate: booking.lastMoveFrom,
-        toDate: booking.lastMoveTo,
-        movedAt: booking.lastMoveAt,
-        moveCount: booking.moveCount,
-      })),
+      // legacy-bundle compat: remove once no pre-2026-12-11 client is open (adds hn = hn4, toDate = fromDate to delete items)
+      recentMoves: mergeActivity(moves, deletions).map(withLegacyFields),
       importedCount: bookings.filter((booking) => booking.importedFromCalendar).length,
       calendarConnected: true,
       calendarName: calendarOwnerEmail,

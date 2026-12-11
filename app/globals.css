@@ -445,6 +445,16 @@ button { cursor: pointer; }
 .move-history-list p span:last-child { color: var(--rose); }
 .move-history-list b { color: #b38c99; }
 .move-history-list time { color: #947f87; font-size: 8px; }
+/* Alerts: deleted cases + actor email. Tokens only (no colour literals). */
+.move-history-list article.move-history-delete { border-left-color: var(--danger); }
+.move-history-badge { justify-self: start; padding: 3px 10px; border-radius: 999px; color: var(--danger); background: var(--danger-tint); font-size: 9px; font-weight: 800; line-height: 1.5; }
+.move-history-list p.move-history-origin { display: block; color: var(--muted); line-height: 1.5; }
+.move-history-list .move-history-meta { gap: 2px; }
+.move-history-list .move-history-actor { overflow: visible; white-space: normal; overflow-wrap: anywhere; line-height: 1.5; }
+@media (max-width: 650px) {
+  .move-history-badge { font-size: 12px; }
+}
+/* End alerts: deleted cases */
 
 footer { min-height: 80px; display: flex; justify-content: space-between; align-items: center; gap: 20px; color: #85737a; font-size: 10px; }
 footer span { color: var(--rose); font-weight: 800; letter-spacing: .05em; }
