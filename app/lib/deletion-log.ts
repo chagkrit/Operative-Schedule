@@ -8,6 +8,7 @@ import {
   serializeDeletionLog,
   type DeletionEntry,
 } from "./activity";
+import { BlobPreconditionFailedError } from "@vercel/blob";
 import { blobJsonStorage, describeStoreError } from "./user-store";
 
 export const DELETION_LOG_BLOB_PATH = "or-queue/deletion-log.json";
@@ -23,12 +24,12 @@ export function toHn4(hn: string): string {
   return hn.trim().slice(-4);
 }
 
-// A stale etag on put() is BlobPreconditionFailedError (HTTP 412). Checked by name/status so
-// this module does not import the Blob SDK (keeps it loadable in unit tests).
+// A stale etag on put() throws the SDK's BlobPreconditionFailedError (same check as admin-http.ts).
+// The SDK's BlobError does not set `name` or an HTTP status, so instanceof is the real test; the
+// message match is a fallback in case two copies of the SDK are loaded.
 function isPreconditionFailed(err: unknown): boolean {
-  if (!err || typeof err !== "object") return false;
-  const e = err as { name?: unknown; status?: unknown; statusCode?: unknown };
-  return e.name === "BlobPreconditionFailedError" || e.status === 412 || e.statusCode === 412;
+  if (err instanceof BlobPreconditionFailedError) return true;
+  return err instanceof Error && /Precondition failed/i.test(err.message);
 }
 
 export function createDeletionLog(storage: DeletionStorage) {

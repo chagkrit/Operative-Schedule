@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import "./ts-resolve.mjs";
+import { BlobPreconditionFailedError } from "@vercel/blob";
 
 const { DELETION_LOG_BLOB_PATH, createDeletionLog, toHn4 } = await import("../app/lib/deletion-log.ts");
 const { DELETION_LOG_LIMIT } = await import("../app/lib/activity.ts");
@@ -16,11 +17,8 @@ const entry = (id, deletedAt = `2026-12-11T0${id.length % 10}:00:00.000Z`, extra
   ...extra,
 });
 
-const preconditionFailed = () => {
-  const err = new Error("Precondition failed: ETag mismatch.");
-  err.name = "BlobPreconditionFailedError";
-  return err;
-};
+// The real SDK error: its BlobError sets no `name` and no HTTP status.
+const preconditionFailed = () => new BlobPreconditionFailedError();
 
 // In-memory fake of blobJsonStorage: "missing" until the first write. Hooks let a test inject failures.
 function fakeStorage({ initial = "missing", onRead, onWrite } = {}) {
@@ -72,19 +70,11 @@ test("record retries once after a precondition-failed write (re-reads first) and
   assert.deepEqual(storage.state.value.map((e) => e.id), ["a", "other", "old"]);
 });
 
-test("record also treats an HTTP 412 status as precondition-failed", async () => {
-  let failures = 0;
-  const storage = fakeStorage({
-    initial: [],
-    onWrite: () => {
-      if (failures === 0) {
-        failures += 1;
-        throw Object.assign(new Error("HTTP 412"), { status: 412 });
-      }
-    },
-  });
-  assert.equal(await createDeletionLog(storage).record(entry("a")), true);
-  assert.equal(storage.state.writes, 2);
+test("the real SDK precondition error has no name/status hints, so the check must not rely on them", () => {
+  const err = new BlobPreconditionFailedError();
+  assert.notEqual(err.name, "BlobPreconditionFailedError");
+  assert.equal(err.status, undefined);
+  assert.equal(err.statusCode, undefined);
 });
 
 test("record returns false (no throw) when the retry fails again, and retries only once", async () => {
