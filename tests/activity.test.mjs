@@ -9,6 +9,7 @@ const {
   mergeActivity,
   parseDeletionLog,
   serializeDeletionLog,
+  withLegacyFields,
 } = await import("../app/lib/activity.ts");
 
 const move = (id, movedAt, extra = {}) => ({
@@ -156,4 +157,34 @@ test("parseDeletionLog skips only entries with missing fields", () => {
 test("serializeDeletionLog round-trips through parseDeletionLog", () => {
   const log = [del("d2", ts(2)), del("d1", ts(1))];
   assert.deepEqual(parseDeletionLog(serializeDeletionLog(log)), log);
+});
+
+// ---- withLegacyFields (legacy-bundle compat for the GET /api/schedule feed) ----
+
+test("withLegacyFields gives a delete item hn = hn4 (4 chars) and toDate = fromDate, keeping every other field", () => {
+  const [item] = mergeActivity([], [del("d1", ts(5), { hn4: "7890" })]);
+  const out = withLegacyFields(item);
+  assert.equal(out.kind, "delete");
+  assert.equal(out.hn, "7890");
+  assert.equal(out.hn.length, 4);
+  assert.equal(out.hn, out.hn4);
+  assert.equal(out.toDate, "2026-12-03");
+  assert.equal(out.toDate, out.fromDate);
+  assert.deepEqual({ ...out, hn: undefined, toDate: undefined }, { ...item, hn: undefined, toDate: undefined });
+  assert.equal("hn" in item, false, "the input DeleteActivity is not mutated");
+});
+
+test("withLegacyFields leaves move items unchanged (same object, full hn kept)", () => {
+  const m = move("m1", ts(3));
+  assert.equal(withLegacyFields(m), m);
+  assert.equal(withLegacyFields(m).hn, "1234567");
+});
+
+test("a serialized legacy-safe delete item never contains a full HN", () => {
+  const fullHn = "0012345678";
+  const entry = del("d2", ts(6), { hn4: fullHn.slice(-4) });
+  const json = JSON.stringify(mergeActivity([], [entry]).map(withLegacyFields));
+  assert.ok(!json.includes(fullHn));
+  assert.ok(!json.includes("12345678"));
+  assert.match(json, /"hn":"5678"/);
 });

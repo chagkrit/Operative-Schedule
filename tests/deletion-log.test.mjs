@@ -3,7 +3,7 @@ import test from "node:test";
 import "./ts-resolve.mjs";
 import { BlobPreconditionFailedError } from "@vercel/blob";
 
-const { DELETION_LOG_BLOB_PATH, createDeletionLog, toHn4 } = await import("../app/lib/deletion-log.ts");
+const { DELETION_LOG_BLOB_PATH, DELETION_LOG_CACHE_TTL_MS, createDeletionLog, toHn4 } = await import("../app/lib/deletion-log.ts");
 const { DELETION_LOG_LIMIT } = await import("../app/lib/activity.ts");
 
 const entry = (id, deletedAt = `2026-12-11T0${id.length % 10}:00:00.000Z`, extra = {}) => ({
@@ -163,4 +163,107 @@ test("an entry built with toHn4 from a long HN is stored with hn4.length === 4 (
   assert.equal(stored.hn4.length, 4);
   assert.equal(stored.hn4, "5678");
   assert.ok(!JSON.stringify(storage.state.value).includes(fullHn));
+});
+
+// ---- list() cache (30 s, success-only) ----
+
+function clock(start = 1_000_000) {
+  const c = { t: start, now: () => c.t };
+  return c;
+}
+
+test("the cache TTL is 30 s", () => {
+  assert.equal(DELETION_LOG_CACHE_TTL_MS, 30_000);
+});
+
+test("list: N calls within the TTL do one read; after the TTL a second read", async () => {
+  const c = clock();
+  const storage = fakeStorage({ initial: [entry("a")] });
+  const log = createDeletionLog(storage, { now: c.now });
+  for (let i = 0; i < 5; i += 1) assert.deepEqual((await log.list()).map((e) => e.id), ["a"]);
+  assert.equal(storage.state.reads, 1);
+  c.t += DELETION_LOG_CACHE_TTL_MS - 1;
+  await log.list();
+  assert.equal(storage.state.reads, 1);
+  c.t += 1;
+  await log.list();
+  assert.equal(storage.state.reads, 2);
+});
+
+test("list: concurrent calls share one read", async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const storage = fakeStorage({ initial: [entry("a")], onRead: () => gate });
+  const log = createDeletionLog(storage, { now: clock().now });
+  const pending = [log.list(), log.list(), log.list()];
+  release();
+  const results = await Promise.all(pending);
+  assert.equal(storage.state.reads, 1);
+  for (const r of results) assert.deepEqual(r.map((e) => e.id), ["a"]);
+});
+
+test("list: a failed read returns [] and is not cached (the next call reads again)", async () => {
+  let fail = true;
+  const storage = fakeStorage({ initial: [entry("a")], onRead: () => { if (fail) throw new Error("down"); } });
+  const log = createDeletionLog(storage, { now: clock().now });
+  assert.deepEqual(await log.list(), []);
+  fail = false;
+  assert.deepEqual((await log.list()).map((e) => e.id), ["a"]);
+  assert.equal(storage.state.reads, 2);
+  await log.list();
+  assert.equal(storage.state.reads, 2, "the success is cached");
+});
+
+test("record then list includes the new entry with no extra read", async () => {
+  const storage = fakeStorage({ initial: [entry("old")] });
+  const log = createDeletionLog(storage, { now: clock().now });
+  await log.list(); // cache filled: [old]
+  assert.equal(storage.state.reads, 1);
+  assert.equal(await log.record(entry("new")), true);
+  const readsAfterRecord = storage.state.reads; // record's own fresh read
+  assert.deepEqual((await log.list()).map((e) => e.id), ["new", "old"]);
+  assert.equal(storage.state.reads, readsAfterRecord, "list() after record() does not read Blob again");
+});
+
+test("a failed record leaves no phantom entry (cache dropped, next list reads the real file)", async () => {
+  const storage = fakeStorage({ initial: [entry("old")], onWrite: () => { throw new Error("network down"); } });
+  const log = createDeletionLog(storage, { now: clock().now });
+  await log.list();
+  assert.equal(await log.record(entry("ghost")), false);
+  const listed = await log.list();
+  assert.deepEqual(listed.map((e) => e.id), ["old"]);
+});
+
+test("a list() read that started before a record() cannot overwrite the newer cache", async () => {
+  let release;
+  let value = [entry("old")];
+  let reads = 0;
+  const storage = {
+    async read() {
+      reads += 1;
+      if (reads === 1) {
+        const stale = value.map((e) => ({ ...e })); // snapshot taken before record() writes
+        await new Promise((resolve) => { release = resolve; });
+        return stale;
+      }
+      return value.map((e) => ({ ...e }));
+    },
+    async write(next) { value = next.map((e) => ({ ...e })); },
+  };
+  const log = createDeletionLog(storage, { now: clock().now });
+  const early = log.list(); // stalls holding the pre-record content
+  assert.equal(await log.record(entry("new")), true);
+  release();
+  assert.deepEqual((await early).map((e) => e.id), ["old"], "the early caller gets its own (stale) read");
+  assert.deepEqual((await log.list()).map((e) => e.id), ["new", "old"], "the cache keeps record()'s newer list");
+  assert.equal(reads, 2);
+});
+
+test("list returns copies: mutating a result does not change the cache", async () => {
+  const storage = fakeStorage({ initial: [entry("a")] });
+  const log = createDeletionLog(storage, { now: clock().now });
+  const first = await log.list();
+  first[0].patientName = "changed";
+  first.push(entry("x"));
+  assert.deepEqual(await log.list(), [entry("a")]);
 });

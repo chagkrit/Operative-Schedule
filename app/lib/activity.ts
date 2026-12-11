@@ -76,6 +76,18 @@ export function mergeActivity(moves: MoveActivity[], deletions: DeletionEntry[],
   return all.slice(0, Math.max(0, limit));
 }
 
+// legacy-bundle compat: remove once no pre-2026-12-11 client is open.
+// Old SchedulerApp bundles render every feed item as a move (`move.hn.slice(-4)`,
+// `displayDate(move.toDate)`), so a delete item without those keys would crash them. The API adds
+// `hn` = the 4-character hn4 (never the full HN) and `toDate` = fromDate; the stored entry and the
+// DeleteActivity type stay without `hn`, and the new client narrows on `kind` and ignores both.
+export type LegacySafeActivity = MoveActivity | (DeleteActivity & { hn: string; toDate: string });
+
+export function withLegacyFields(item: Activity): LegacySafeActivity {
+  if (item.kind !== "delete") return item;
+  return { ...item, hn: item.hn4, toDate: item.fromDate };
+}
+
 export function appendDeletion(log: DeletionEntry[], entry: DeletionEntry, limit: number = DELETION_LOG_LIMIT): DeletionEntry[] {
   return [entry, ...log.filter((existing) => existing.id !== entry.id)].slice(0, Math.max(0, limit));
 }

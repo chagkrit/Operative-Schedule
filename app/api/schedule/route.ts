@@ -6,7 +6,7 @@ import { durationInputError, minutesRefusal, minutesRefusalMessage, parseDuratio
 import { staffUnavailableMessage } from "../../lib/staff-unavailability";
 import { patientDisplayName } from "../../lib/privacy";
 import { deletionLog } from "../../lib/deletion-log";
-import { mergeActivity, type DeletionEntry, type MoveActivity } from "../../lib/activity";
+import { mergeActivity, withLegacyFields, type DeletionEntry, type MoveActivity } from "../../lib/activity";
 import { addDays, dateOnly, diagnosisIsCancer, endOfRollingHorizon, isNormalDay, isStaffOption, orderedStaffMembers } from "../../lib/schedule";
 
 function statusFor(error: unknown) {
@@ -67,7 +67,8 @@ export async function GET(request: Request) {
           calendarSyncStatus: "synced" as const,
           bookedByEmail: booking.bookedByEmail,
         })),
-      recentMoves: mergeActivity(moves, deletions),
+      // legacy-bundle compat: remove once no pre-2026-12-11 client is open (adds hn = hn4, toDate = fromDate to delete items)
+      recentMoves: mergeActivity(moves, deletions).map(withLegacyFields),
       importedCount: bookings.filter((booking) => booking.importedFromCalendar).length,
       calendarConnected: true,
       calendarName: calendarOwnerEmail,

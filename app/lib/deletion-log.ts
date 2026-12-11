@@ -13,6 +13,9 @@ import { BlobPreconditionFailedError } from "@vercel/blob";
 import { blobJsonStorage, describeStoreError } from "./user-store";
 
 export const DELETION_LOG_BLOB_PATH = "or-queue/deletion-log.json";
+// list() is called on every schedule load; caching it keeps Blob reads well inside the plan quota
+// (same 30 s idea as the users and calendar-settings stores). Only successful reads are cached.
+export const DELETION_LOG_CACHE_TTL_MS = 30_000;
 
 // read() resolves "missing" only when the file does not exist yet; write() is a conditional
 // write on the etag of the last read (create-only when the last read was "missing").
@@ -52,15 +55,35 @@ function isPreconditionFailed(err: unknown): boolean {
   return err instanceof Error && /Precondition failed/i.test(err.message);
 }
 
-export function createDeletionLog(storage: DeletionStorage) {
+function copyEntries(list: readonly DeletionEntry[]): DeletionEntry[] {
+  return list.map((entry) => ({ ...entry }));
+}
+
+export function createDeletionLog(
+  storage: DeletionStorage,
+  { now = Date.now, ttlMs = DELETION_LOG_CACHE_TTL_MS }: { now?: () => number; ttlMs?: number } = {},
+) {
+  let cache: { value: DeletionEntry[]; at: number } | null = null;
+  // Bumped whenever record() replaces or drops the cache, so a list() read that started earlier
+  // cannot overwrite a newer cache when it finishes.
+  let generation = 0;
+  let inflight: Promise<DeletionEntry[]> | null = null;
+
+  function setCache(value: DeletionEntry[] | null, at: number) {
+    generation += 1;
+    cache = value ? { value: copyEntries(value), at } : null;
+  }
+
   return {
     async record(entry: DeletionEntry): Promise<boolean> {
       try {
         let created = false;
+        let written: DeletionEntry[] = [];
         const attempt = async () => {
           const stored = await storage.read();
           created = stored === "missing";
-          await storage.write(appendDeletion(stored === "missing" ? [] : stored, entry));
+          written = appendDeletion(stored === "missing" ? [] : stored, entry);
+          await storage.write(written);
         };
         try {
           await attempt();
@@ -70,21 +93,42 @@ export function createDeletionLog(storage: DeletionStorage) {
           if (!isPreconditionFailed(err) && !created) throw err;
           await attempt();
         }
+        // The deleter sees their own entry at once, without another Blob read.
+        setCache(written, now());
         return true;
       } catch (err) {
+        // The file may or may not have changed: drop the cache so the next list() reads it fresh.
+        setCache(null, 0);
         console.error("[deletion-log] could not record a deleted case:", describeStoreError(err));
         return false;
       }
     },
 
-    async list(): Promise<DeletionEntry[]> {
-      try {
-        const stored = await storage.read();
-        return stored === "missing" ? [] : stored;
-      } catch (err) {
-        console.error("[deletion-log] could not read the deleted-case log:", describeStoreError(err));
-        return [];
+    // Cached for ttlMs after a successful read or record; concurrent calls share one read.
+    // A failed read returns [] and is not cached (the next call reads again).
+    list(): Promise<DeletionEntry[]> {
+      if (cache && now() - cache.at < ttlMs) return Promise.resolve(copyEntries(cache.value));
+      if (!inflight) {
+        const startedAt = generation;
+        const startedAtMs = now();
+        const load: Promise<DeletionEntry[]> = (async () => {
+          try {
+            const stored = await storage.read();
+            const value = stored === "missing" ? [] : stored;
+            if (generation === startedAt) setCache(value, startedAtMs);
+            return value;
+          } catch (err) {
+            console.error("[deletion-log] could not read the deleted-case log:", describeStoreError(err));
+            return [];
+          }
+        })();
+        // never rejects (the catch above returns []), so one cleanup handler is enough
+        void load.then(() => {
+          if (inflight === load) inflight = null;
+        });
+        inflight = load;
       }
+      return inflight.then(copyEntries);
     },
   };
 }

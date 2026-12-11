@@ -134,7 +134,7 @@ test("schedule GET loads the deletion log in the same Promise.all, guarded with 
 test("schedule GET maps moves to MoveActivity (kind, movedBy, full hn kept) and merges with deletions", async () => {
   const fn = await getBody();
   const route = await read("app/api/schedule/route.ts");
-  assert.match(route, /import \{ mergeActivity, type DeletionEntry, type MoveActivity \} from "..\/..\/lib\/activity";/);
+  assert.match(route, /import \{ mergeActivity, withLegacyFields, type DeletionEntry, type MoveActivity \} from "..\/..\/lib\/activity";/);
   assert.match(fn, /const moves: MoveActivity\[\] = recentMoveBookings\.map\(\(booking\) => \(\{\n\s+kind: "move",/);
   for (const field of [
     "id: booking.id,",
@@ -149,7 +149,7 @@ test("schedule GET maps moves to MoveActivity (kind, movedBy, full hn kept) and 
   ]) {
     assert.ok(fn.slice(fn.indexOf("const moves: MoveActivity[]")).includes(field), `move mapping missing ${field}`);
   }
-  assert.match(fn, /recentMoves: mergeActivity\(moves, deletions\),/);
+  assert.match(fn, /\/\/ legacy-bundle compat: remove once no pre-2026-12-11 client is open[^\n]*\n\s+recentMoves: mergeActivity\(moves, deletions\)\.map\(withLegacyFields\),/);
   // the old inline mapping is gone
   assert.doesNotMatch(fn, /recentMoves: recentMoves\.map\(/);
 });
