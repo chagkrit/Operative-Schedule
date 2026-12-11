@@ -17,7 +17,7 @@ export async function PATCH(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    await requestWriterEmail(request);
+    const writerEmail = await requestWriterEmail(request);
     const { id } = await params;
     const payload = (await request.json()) as { date?: string; queueType?: QueueType; durationMinutes?: unknown };
     const date = payload.date?.trim() || "";
@@ -66,7 +66,7 @@ export async function PATCH(
       queueType: queueType!,
       slotNo: appendSlot(bookings, date, queueType!, destination!.capacity),
       ...(suppliedDuration !== null ? { durationMinutes: suppliedDuration } : {}),
-    });
+    }, writerEmail);
 
     // Re-read the destination after the write. If simultaneous updates overfill it,
     // restore this case to its previous date and ask the user to choose again.

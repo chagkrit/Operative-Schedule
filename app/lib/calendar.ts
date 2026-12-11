@@ -40,6 +40,7 @@ export type CalendarBooking = {
   lastMoveFrom: string;
   lastMoveTo: string;
   lastMoveAt: string;
+  lastMoveBy: string;
   moveCount: number;
   importedFromCalendar?: boolean;
 };
@@ -375,6 +376,7 @@ function bookingFromEvent(event: GoogleEvent): CalendarBooking | null {
     lastMoveFrom: data.last_move_from || "",
     lastMoveTo: data.last_move_to || "",
     lastMoveAt: data.last_move_at || "",
+    lastMoveBy: data.last_move_by || "",
     moveCount: Number(data.move_count || 0),
     importedFromCalendar: data.imported_from_calendar === "true",
   };
@@ -463,7 +465,7 @@ function maskedHn(hn: string) {
 
 export async function createBookingEvent(
   request: Request,
-  booking: Omit<CalendarBooking, "id" | "durationMinutes" | "lastMoveFrom" | "lastMoveTo" | "lastMoveAt" | "moveCount"> & { durationMinutes: number },
+  booking: Omit<CalendarBooking, "id" | "durationMinutes" | "lastMoveFrom" | "lastMoveTo" | "lastMoveAt" | "lastMoveBy" | "moveCount"> & { durationMinutes: number },
 ) {
   const id = `oq${crypto.randomUUID().replaceAll("-", "")}`;
   const room = booking.queueType === "OR17" ? "OR 17" : "OR Extra";
@@ -474,7 +476,7 @@ export async function createBookingEvent(
       body: JSON.stringify({
         id,
         summary: `${room} #${booking.slotNo} • ${booking.operation} • HN ${maskedHn(booking.hn)}`,
-        description: eventDescription({ ...booking, id, lastMoveFrom: "", lastMoveTo: "", lastMoveAt: "", moveCount: 0 }),
+        description: eventDescription({ ...booking, id, lastMoveFrom: "", lastMoveTo: "", lastMoveAt: "", lastMoveBy: "", moveCount: 0 }),
         location: room,
         ...timing,
         colorId: staffEventColor(booking.staffMembers),
@@ -500,6 +502,7 @@ export async function createBookingEvent(
           last_move_from: "",
           last_move_to: "",
           last_move_at: "",
+          last_move_by: "",
           move_count: "0",
         } },
       }),
@@ -612,6 +615,7 @@ function bookingPrivateData(booking: CalendarBooking, previousPrivate: Record<st
     last_move_from: booking.lastMoveFrom,
     last_move_to: booking.lastMoveTo,
     last_move_at: booking.lastMoveAt,
+    last_move_by: booking.lastMoveBy,
     move_count: String(booking.moveCount),
   };
 }
@@ -641,6 +645,7 @@ export async function moveCalendarBooking(
   request: Request,
   id: string,
   target: { date: string; queueType: QueueType; slotNo: number; durationMinutes?: number },
+  movedBy: string,
 ) {
   const { booking, event } = await getCalendarBooking(request, id);
   const movedAt = new Date().toISOString();
@@ -653,6 +658,7 @@ export async function moveCalendarBooking(
     lastMoveFrom: booking.scheduleDate,
     lastMoveTo: target.date,
     lastMoveAt: movedAt,
+    lastMoveBy: movedBy,
     moveCount: booking.moveCount + 1,
   };
   await patchBookingEvent(request, id, moved, event.extendedProperties?.private || {});
@@ -698,6 +704,7 @@ export async function restoreCalendarBooking(
           last_move_from: booking.lastMoveFrom,
           last_move_to: booking.lastMoveTo,
           last_move_at: booking.lastMoveAt,
+          last_move_by: booking.lastMoveBy,
           move_count: String(booking.moveCount),
         } },
       }),
