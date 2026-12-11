@@ -19,6 +19,7 @@ import { VIEWER_BANNER_TEXT, VIEWER_READ_ONLY_MESSAGE } from "./lib/users";
 import { REFRESH_INTERVAL_MS, freshnessLabel, shouldRefreshQuietly } from "./lib/refresh";
 import { calendarPillLabel } from "./lib/calendar-label";
 import { useUnseenMoves } from "./useUnseenMoves";
+import type { Activity } from "./lib/activity";
 
 type Day = {
   date: string;
@@ -93,16 +94,8 @@ type ScheduleResponse = {
   error?: string;
 };
 
-type RecentMove = {
-  id: string;
-  hn: string;
-  patientName: string;
-  operation: string;
-  fromDate: string;
-  toDate: string;
-  movedAt: string;
-  moveCount: number;
-};
+// Alerts feed item: a swap-day move or a deleted case (see app/lib/activity.ts).
+type RecentMove = Activity;
 
 type SearchResult = {
   id: string;
@@ -1666,13 +1659,15 @@ export default function SchedulerApp({ authorizedEmail, isAdmin, canWrite }: { a
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ hn: deleteDialog.typedHn.trim() }),
       });
-      const payload = (await response.json()) as { error?: string; message?: string };
+      const payload = (await response.json()) as { error?: string; message?: string; deleted?: { id: string; deletedAt: string } };
       if (!response.ok) throw new Error(payload.error || "ลบเคสไม่สำเร็จ");
       setDeleteDialog(null);
       setSelectedCase(null);
       setMoveTarget("");
       setNotice({ type: "success", text: payload.message || "ลบเคสออกจาก Google Calendar แล้ว" });
       requestAnimationFrame(() => document.getElementById("case-search")?.focus());
+      // Own deletion must not count as an unseen alert (same key shape as a move: id + time).
+      if (payload.deleted) markOwnMove(payload.deleted.id, payload.deleted.deletedAt);
       await loadSchedule();
       await searchCases();
     } catch (error) {
@@ -2284,14 +2279,27 @@ export default function SchedulerApp({ authorizedEmail, isAdmin, canWrite }: { a
         </div>
 
         <aside className="panel move-history-panel" id="screen-alerts" tabIndex={-1} data-screens="alerts">
-          <div className="panel-heading compact"><div><span className="step">04</span><h3>แจ้งเตือนการสลับวันล่าสุด</h3></div><span className="history-count">{data?.recentMoves.length || 0}/10</span></div>
+          <div className="panel-heading compact"><div><span className="step">04</span><h3>แจ้งเตือนการสลับวัน/ลบเคสล่าสุด</h3></div><span className="history-count">{data?.recentMoves.length || 0}/10</span></div>
           <div className="move-history-list">
-            {(data?.recentMoves || []).length === 0 && <div className="case-empty">ยังไม่มีการสลับวันผ่าตัด</div>}
+            {(data?.recentMoves || []).length === 0 && <div className="case-empty">ยังไม่มีการสลับวันหรือลบเคส</div>}
             {(data?.recentMoves || []).map((move) => (
-              <article key={move.id}>
-                <div><strong>{move.patientName}</strong><small>HN ••••{move.hn.slice(-4)} · {move.operation}</small></div>
-                <p><span>{displayDate(move.fromDate, true)}</span><b>→</b><span>{displayDate(move.toDate, true)}</span></p>
-                <time dateTime={move.movedAt}>{new Intl.DateTimeFormat("th-TH", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Bangkok" }).format(new Date(move.movedAt))}</time>
+              <article key={`${move.kind}:${move.id}:${move.movedAt}`} className={move.kind === "delete" ? "move-history-delete" : undefined}>
+                {move.kind === "delete" ? (
+                  <>
+                    <span className="move-history-badge">ลบออกจากคิว</span>
+                    <div><strong>{move.patientName}</strong><small>HN ••••{move.hn4} · {move.operation}</small></div>
+                    <p className="move-history-origin">วันเดิม: {displayDate(move.fromDate, true)}</p>
+                  </>
+                ) : (
+                  <>
+                    <div><strong>{move.patientName}</strong><small>HN ••••{move.hn.slice(-4)} · {move.operation}</small></div>
+                    <p><span>{displayDate(move.fromDate, true)}</span><b>→</b><span>{displayDate(move.toDate, true)}</span></p>
+                  </>
+                )}
+                <div className="move-history-meta">
+                  <time dateTime={move.movedAt}>{new Intl.DateTimeFormat("th-TH", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Bangkok" }).format(new Date(move.movedAt))}</time>
+                  <small className="move-history-actor">โดย {move.movedBy || "ไม่ทราบ"}</small>
+                </div>
               </article>
             ))}
           </div>

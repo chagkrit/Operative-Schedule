@@ -153,3 +153,80 @@ test("schedule GET maps moves to MoveActivity (kind, movedBy, full hn kept) and 
   // the old inline mapping is gone
   assert.doesNotMatch(fn, /recentMoves: recentMoves\.map\(/);
 });
+
+// ---------- Task 4: alerts panel UI (source wiring) ----------
+
+async function alertsPanel() {
+  const src = await read("app/SchedulerApp.tsx");
+  const start = src.indexOf('id="screen-alerts"');
+  assert.ok(start >= 0, "alerts panel missing");
+  const end = src.indexOf("</aside>", start);
+  assert.ok(end > start, "alerts panel end missing");
+  return src.slice(start, end);
+}
+
+test("alerts panel heading and empty state cover both moves and deletions, counter stays n/10", async () => {
+  const panel = await alertsPanel();
+  assert.match(panel, /<h3>แจ้งเตือนการสลับวัน\/ลบเคสล่าสุด<\/h3>/);
+  assert.match(panel, /<div className="case-empty">ยังไม่มีการสลับวันหรือลบเคส<\/div>/);
+  assert.match(panel, /<span className="history-count">\{data\?\.recentMoves\.length \|\| 0\}\/10<\/span>/);
+  assert.doesNotMatch(panel, /แจ้งเตือนการสลับวันล่าสุด|ยังไม่มีการสลับวันผ่าตัด/);
+});
+
+test("alerts panel renders a delete card: badge, HN last 4, original date only, actor with fallback", async () => {
+  const panel = await alertsPanel();
+  assert.match(panel, /move\.kind === "delete"/);
+  assert.match(panel, /<span className="move-history-badge">ลบออกจากคิว<\/span>/);
+  assert.match(panel, /HN ••••\{move\.hn4\}/);
+  assert.match(panel, /วันเดิม: \{displayDate\(move\.fromDate, true\)\}/);
+  assert.match(panel, /className=\{move\.kind === "delete" \? "move-history-delete" : undefined\}/);
+});
+
+test("alerts panel shows the actor email on every card, falling back to ไม่ทราบ", async () => {
+  const panel = await alertsPanel();
+  const actorLines = panel.match(/<small className="move-history-actor">โดย \{move\.movedBy \|\| "ไม่ทราบ"\}<\/small>/g) || [];
+  assert.equal(actorLines.length, 1, "one shared actor line for both kinds");
+  // the move card keeps its from → to row and full-HN masking
+  assert.match(panel, /HN ••••\{move\.hn\.slice\(-4\)\}/);
+  assert.match(panel, /<b>→<\/b><span>\{displayDate\(move\.toDate, true\)\}<\/span>/);
+});
+
+test("alerts panel keys combine kind, id and time so a move and a delete never collide", async () => {
+  const panel = await alertsPanel();
+  assert.match(panel, /key=\{`\$\{move\.kind\}:\$\{move\.id\}:\$\{move\.movedAt\}`\}/);
+  assert.doesNotMatch(panel, /key=\{move\.id\}/);
+});
+
+test("RecentMove type is the Activity union from app/lib/activity", async () => {
+  const src = await read("app/SchedulerApp.tsx");
+  assert.match(src, /import type \{ Activity \} from "\.\/lib\/activity";/);
+  assert.match(src, /type RecentMove = Activity;/);
+});
+
+test("deleteCase marks its own deletion seen before reloading the schedule", async () => {
+  const src = await read("app/SchedulerApp.tsx");
+  const start = src.indexOf("  async function deleteCase() {");
+  assert.ok(start >= 0, "deleteCase missing");
+  const fn = src.slice(start, src.indexOf("\n  }\n", start));
+  assert.match(fn, /deleted\?: \{ id: string; deletedAt: string \}/);
+  const mark = fn.indexOf("if (payload.deleted) markOwnMove(payload.deleted.id, payload.deleted.deletedAt);");
+  const load = fn.indexOf("await loadSchedule();");
+  assert.ok(mark >= 0, "markOwnMove(payload.deleted...) missing");
+  assert.ok(load > mark, "markOwnMove must run before loadSchedule()");
+  assert.ok(mark > fn.indexOf("if (!response.ok)"), "mark only after a successful response");
+});
+
+test("alerts CSS: delete badge/card/actor classes exist before the admin-calendar section and use tokens only", async () => {
+  const css = await read("app/globals.css");
+  const admin = css.indexOf("/* Admin: master calendar");
+  assert.ok(admin > 0);
+  for (const selector of [".move-history-badge {", ".move-history-list article.move-history-delete {", ".move-history-actor {"]) {
+    const at = css.indexOf(selector);
+    assert.ok(at > 0 && at < admin, `${selector} must exist before the admin-calendar section`);
+  }
+  const block = css.slice(css.indexOf("/* Alerts: deleted cases"), css.indexOf("/* End alerts: deleted cases */"));
+  assert.ok(block.length > 50, "alerts block exists");
+  assert.doesNotMatch(block, /#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/);
+  assert.match(block, /\.move-history-badge \{[^}]*color: var\(--danger\);[^}]*background: var\(--danger-tint\);/);
+  assert.match(block, /\.move-history-actor \{[^}]*overflow-wrap: anywhere;/);
+});
